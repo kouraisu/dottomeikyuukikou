@@ -154,11 +154,7 @@ export interface AbyssUpgradeDef {
   formatBonus: (level: number) => string;
 }
 
-export type AbyssExchangeResource =
-  | 'skillPoints'
-  | 'abyss_shard'
-  | 'void_gear'
-  | 'chaos_prism';
+export type AbyssExchangeResource = 'abyss_shard' | 'void_gear' | 'chaos_prism';
 
 export interface ForgeRecipe {
   id: string;
@@ -539,6 +535,7 @@ export interface SaveState {
   itemRefineLevels: Record<string, number>; // Forge +0..+5 item refinement levels in current loop
   itemEngravings: Partial<Record<string, ItemEngravingId>>; // Loop 5+ Forge runic engravings on items
   abyssUpgrades: Partial<Record<AbyssUpgradeId, number>>; // Endless 10F+ permanent Abyss enhancement levels
+  abyssExchangedSp: number; // Cumulative SP gained from Abyss rare-part exchange (max 130)
   seenAnnouncements: string[]; // Feature / milestone unlock announcement IDs already acknowledged
   lifetimeStats: LifetimeStats; // Cumulative play history & economy/combat statistics
   customAlly: CustomAllyConfig; // Player-created original Tavern ally (like Massara-nyan)

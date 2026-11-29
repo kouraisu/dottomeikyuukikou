@@ -13,6 +13,7 @@ import {
   BASE_MATERIAL_IDS,
   BLESSINGS,
   canReincarnate,
+  computeAbyssSpExchange,
   computePartyPower,
   createDefaultPresets,
   CREST_EXCHANGE_OPTIONS,
@@ -83,6 +84,7 @@ import {
   ITEM_ENGRAVINGS,
   ITEMS,
   MATERIAL_INFO,
+  MAX_ABYSS_EXCHANGE_SP,
   MAX_ABYSS_UPGRADE_LEVEL,
   MAX_ITEM_REFINE,
   MAX_POUCH_SLOTS,
@@ -147,10 +149,7 @@ interface TownViewProps {
   onUpgradeSpMastery: (steps?: number) => void;
   onResetSkills: () => void;
   onUpgradeAbyss: (id: AbyssUpgradeId) => void;
-  onExchangeAbyssResources: (
-    spend: Record<AbyssExchangeResource, number>,
-    target: AbyssExchangeResource
-  ) => void;
+  onExchangeAbyssResources: (spend: Record<AbyssExchangeResource, number>) => void;
   onSelectStage: (stageId: number) => void;
   onSelectPracticeLoop: (loop: number | null) => void;
   onChangeEventMode: (mode: EventChoiceMode) => void;
@@ -259,9 +258,7 @@ export const TownView: React.FC<TownViewProps> = ({
   const [confirmNextLoop, setConfirmNextLoop] = useState(false);
   const [shrineImgErr, setShrineImgErr] = useState(false);
   const [gateImgErr, setGateImgErr] = useState(false);
-  const [exchangeTarget, setExchangeTarget] = useState<AbyssExchangeResource>('abyss_shard');
   const [exchangeSpend, setExchangeSpend] = useState<Record<AbyssExchangeResource, number>>({
-    skillPoints: 0,
     abyss_shard: 0,
     void_gear: 0,
     chaos_prism: 0,
@@ -458,7 +455,7 @@ export const TownView: React.FC<TownViewProps> = ({
                     <div
                       key={matKey}
                       className="flex items-center gap-2"
-                      title={`${MATERIAL_INFO[matKey].name}（無限回廊の全敵から希少確率でドロップ／深淵強化＆鍛冶＆錬成交換に使用）`}
+                      title={`${MATERIAL_INFO[matKey].name}（無限回廊の全敵から0.02%の超絶低確率でドロップ／深淵強化＆鍛冶＆SP錬成交換に使用）`}
                     >
                       <PixelSprite id={MATERIAL_INFO[matKey].spriteId} size={22} />
                       <div>
@@ -2976,7 +2973,7 @@ export const TownView: React.FC<TownViewProps> = ({
                                   className={`inline-flex items-center gap-1 ${
                                     ok ? 'text-purple-200' : 'text-red-400'
                                   }`}
-                                  title={`${MATERIAL_INFO[pid].name}（無限回廊の全敵から希少確率でドロップ／深淵錬成交換でも入手可）`}
+                                  title={`${MATERIAL_INFO[pid].name}（無限回廊の全敵から0.02%の超絶低確率でドロップ）`}
                                 >
                                   <PixelSprite id={MATERIAL_INFO[pid].spriteId} size={15} />
                                   <span>
@@ -3561,58 +3558,47 @@ export const TownView: React.FC<TownViewProps> = ({
         {/* TAB 8: ABYSS ENHANCEMENT (Unlocked at Endless 10F, persists across reincarnations) */}
         {tabUnlocked && activeTab === 'ABYSS' && (() => {
           const getHeldExchangeAmount = (resId: AbyssExchangeResource): number =>
-            resId === 'skillPoints' ? save.skillPoints : (save.materials[resId] ?? 0);
+            save.materials[resId] ?? 0;
 
           const clampedSpend: Record<AbyssExchangeResource, number> = {
-            skillPoints: Math.min(getHeldExchangeAmount('skillPoints'), Math.max(0, exchangeSpend.skillPoints)),
             abyss_shard: Math.min(getHeldExchangeAmount('abyss_shard'), Math.max(0, exchangeSpend.abyss_shard)),
             void_gear: Math.min(getHeldExchangeAmount('void_gear'), Math.max(0, exchangeSpend.void_gear)),
             chaos_prism: Math.min(getHeldExchangeAmount('chaos_prism'), Math.max(0, exchangeSpend.chaos_prism)),
           };
-          const totalSelected =
-            clampedSpend.skillPoints +
-            clampedSpend.abyss_shard +
-            clampedSpend.void_gear +
-            clampedSpend.chaos_prism;
-          const remainingToPick = Math.max(0, ABYSS_EXCHANGE_COST - totalSelected);
+          const exchangedSp = Math.max(0, Math.floor(save.abyssExchangedSp ?? 0));
+          const remainingSpCap = Math.max(0, MAX_ABYSS_EXCHANGE_SP - exchangedSp);
+          const exchangePlan = computeAbyssSpExchange(clampedSpend, remainingSpCap);
           const totalHeldPool =
-            getHeldExchangeAmount('skillPoints') +
             getHeldExchangeAmount('abyss_shard') +
             getHeldExchangeAmount('void_gear') +
             getHeldExchangeAmount('chaos_prism');
-          const isPureSelfTrade = clampedSpend[exchangeTarget] >= ABYSS_EXCHANGE_COST;
-          const canExecuteExchange =
-            totalSelected === ABYSS_EXCHANGE_COST && !isPureSelfTrade;
-          const targetMeta = ABYSS_EXCHANGE_RESOURCES.find((r) => r.id === exchangeTarget)!;
+          const canExecuteExchange = remainingSpCap > 0 && exchangePlan.spGained >= 1;
+
+          const setSpendValue = (resId: AbyssExchangeResource, value: number) => {
+            const held = getHeldExchangeAmount(resId);
+            const nextVal = Math.max(0, Math.min(held, Math.floor(Number.isFinite(value) ? value : 0)));
+            setExchangeSpend((prev) => ({
+              abyss_shard: Math.min(getHeldExchangeAmount('abyss_shard'), Math.max(0, prev.abyss_shard ?? 0)),
+              void_gear: Math.min(getHeldExchangeAmount('void_gear'), Math.max(0, prev.void_gear ?? 0)),
+              chaos_prism: Math.min(getHeldExchangeAmount('chaos_prism'), Math.max(0, prev.chaos_prism ?? 0)),
+              [resId]: nextVal,
+            }));
+          };
 
           const adjustSpend = (resId: AbyssExchangeResource, delta: number) => {
-            setExchangeSpend((prev) => {
-              const cur = Math.min(getHeldExchangeAmount(resId), Math.max(0, prev[resId] ?? 0));
-              const otherSum = ABYSS_EXCHANGE_RESOURCES.reduce(
-                (sum, r) =>
-                  r.id === resId
-                    ? sum
-                    : sum + Math.min(getHeldExchangeAmount(r.id), Math.max(0, prev[r.id] ?? 0)),
-                0
-              );
-              const maxAllowed = Math.min(
-                getHeldExchangeAmount(resId),
-                Math.max(0, ABYSS_EXCHANGE_COST - otherSum)
-              );
-              const nextVal = Math.max(0, Math.min(maxAllowed, cur + delta));
-              return {
-                skillPoints: Math.min(getHeldExchangeAmount('skillPoints'), Math.max(0, prev.skillPoints ?? 0)),
-                abyss_shard: Math.min(getHeldExchangeAmount('abyss_shard'), Math.max(0, prev.abyss_shard ?? 0)),
-                void_gear: Math.min(getHeldExchangeAmount('void_gear'), Math.max(0, prev.void_gear ?? 0)),
-                chaos_prism: Math.min(getHeldExchangeAmount('chaos_prism'), Math.max(0, prev.chaos_prism ?? 0)),
-                [resId]: nextVal,
-              };
+            setSpendValue(resId, clampedSpend[resId] + delta);
+          };
+
+          const selectAllExchange = () => {
+            setExchangeSpend({
+              abyss_shard: getHeldExchangeAmount('abyss_shard'),
+              void_gear: getHeldExchangeAmount('void_gear'),
+              chaos_prism: getHeldExchangeAmount('chaos_prism'),
             });
           };
 
           const resetExchangeSpend = () => {
             setExchangeSpend({
-              skillPoints: 0,
               abyss_shard: 0,
               void_gear: 0,
               chaos_prism: 0,
@@ -3817,132 +3803,133 @@ export const TownView: React.FC<TownViewProps> = ({
               })}
             </div>
 
-            {/* 5-for-1 Free-Choice Exchange between SP and Endless Rare Parts */}
+            {/* Bulk 5-for-1 Exchange from Endless Rare Parts to Skill Points (capped at 130 SP) */}
             <div className="pixel-slot p-4 space-y-3.5 border-amber-400/50 bg-[#14111f]">
               <div className="flex flex-wrap items-start justify-between gap-2 border-b border-[#2b3040] pb-2.5">
                 <div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <h3 className="font-pixel text-base text-amber-300">
-                      深淵錬成交換（自由選択 5個 → 1個）
+                      深淵錬成交換（5個 → 1 SP 一括変換）
                     </h3>
                     <span className="px-2 py-0.5 text-[10px] font-bold bg-amber-500/15 border border-amber-400/50 text-amber-200">
-                      5 : 1 変換
+                      上限 {MAX_ABYSS_EXCHANGE_SP} SP
                     </span>
                   </div>
                   <p className="text-xs text-slate-300 mt-0.5 leading-relaxed">
-                    スキルポイント（SP）・深淵の欠片・虚無の歯車・混沌の星晶の中から<span className="text-amber-300 font-bold">自由に合計5個</span>を消費して、望む資源<span className="text-emerald-300 font-bold">1個</span>へ錬成交換できます。
+                    深淵の欠片・虚無の歯車・混沌の星晶をまとめて選択し、<span className="text-amber-300 font-bold">5個につきスキルポイント +1</span> へ一括変換できます。選択数が5の倍数に満たない<span className="text-emerald-300 font-bold">余り分は消費されず返却</span>されます（累計 {MAX_ABYSS_EXCHANGE_SP} SPまで交換可能）。
                   </p>
                 </div>
-                <div className="font-num text-xs text-slate-300 text-right shrink-0">
-                  <div>所持合計: {totalHeldPool} 個</div>
-                  <div className={totalSelected === ABYSS_EXCHANGE_COST ? 'text-emerald-300 font-bold' : 'text-amber-300'}>
-                    選択中: {totalSelected} / {ABYSS_EXCHANGE_COST}
+                <div className="font-num text-xs text-slate-300 text-right shrink-0 space-y-0.5">
+                  <div>
+                    累計交換:{' '}
+                    <span className={remainingSpCap === 0 ? 'text-red-400 font-bold' : 'text-amber-300 font-bold'}>
+                      {exchangedSp} / {MAX_ABYSS_EXCHANGE_SP} SP
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    所持素材計: {totalHeldPool}個 · 現在SP: {save.skillPoints}
                   </div>
                 </div>
               </div>
 
-              {/* Step 1: Choose target (+1) */}
-              <div className="space-y-1.5">
-                <div className="text-xs font-bold text-slate-200">
-                  ① 受け取る資源を選択（+1獲得）
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                  {ABYSS_EXCHANGE_RESOURCES.map((res) => {
-                    const selected = exchangeTarget === res.id;
-                    const held = getHeldExchangeAmount(res.id);
-                    return (
-                      <button
-                        key={res.id}
-                        type="button"
-                        onClick={() => setExchangeTarget(res.id)}
-                        className={`px-2.5 py-2 border text-left transition-colors cursor-pointer flex items-center gap-2 ${
-                          selected
-                            ? `bg-[#211a33] ${res.borderColorClass} text-white`
-                            : 'bg-[#10131c] border-[#2b3042] text-slate-300 hover:border-slate-400'
-                        }`}
-                      >
-                        <PixelSprite id={res.spriteId} size={20} />
-                        <div className="min-w-0 flex-1">
-                          <div className={`text-xs font-bold truncate ${res.textColorClass}`}>
-                            {res.shortName} +1
-                          </div>
-                          <div className="font-num text-[10px] text-slate-400">
-                            所持 {held}
-                          </div>
-                        </div>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              {/* Step 2: Freely pick 5 units to consume */}
-              <div className="space-y-1.5">
-                <div className="flex items-center justify-between gap-2">
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-slate-200">
-                    ② 消費する5個を自由に割り振る（あと {remainingToPick} 個）
+                    変換する個数をまとめて選択（合計 {exchangePlan.totalSelected} 個選択中）
                   </span>
-                  <button
-                    type="button"
-                    onClick={resetExchangeSpend}
-                    disabled={totalSelected === 0}
-                    className="px-2 py-0.5 text-[11px] bg-[#1e2330] hover:bg-[#2a3142] text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
-                  >
-                    選択リセット
-                  </button>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={selectAllExchange}
+                      disabled={totalHeldPool === 0 || remainingSpCap === 0}
+                      className="px-2.5 py-1 text-[11px] font-bold bg-purple-900/70 hover:bg-purple-800/80 text-purple-200 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      全素材を一括選択
+                    </button>
+                    <button
+                      type="button"
+                      onClick={resetExchangeSpend}
+                      disabled={exchangePlan.totalSelected === 0}
+                      className="px-2.5 py-1 text-[11px] bg-[#1e2330] hover:bg-[#2a3142] text-slate-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+                    >
+                      選択リセット
+                    </button>
+                  </div>
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
                   {ABYSS_EXCHANGE_RESOURCES.map((res) => {
                     const held = getHeldExchangeAmount(res.id);
                     const picked = clampedSpend[res.id];
-                    const canAdd = picked < held && remainingToPick > 0;
-                    const maxAddable = Math.min(held - picked, remainingToPick);
 
                     return (
                       <div
                         key={res.id}
-                        className={`px-3 py-2.5 bg-[#10131c] border flex items-center justify-between gap-2 ${
+                        className={`p-3 bg-[#10131c] border space-y-2 ${
                           picked > 0 ? res.borderColorClass : 'border-[#2b3042]'
                         }`}
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <PixelSprite id={res.spriteId} size={22} />
-                          <div className="min-w-0">
-                            <div className={`text-xs font-bold truncate ${res.textColorClass}`}>
-                              {res.name}
-                            </div>
-                            <div className="font-num text-[11px] text-slate-400">
-                              所持 {held} · 消費{' '}
-                              <span className={picked > 0 ? 'text-white font-bold' : ''}>
-                                {picked}
-                              </span>
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <PixelSprite id={res.spriteId} size={22} />
+                            <div className="min-w-0">
+                              <div className={`text-xs font-bold truncate ${res.textColorClass}`}>
+                                {res.name}
+                              </div>
+                              <div className="font-num text-[11px] text-slate-400">
+                                所持 {held}個
+                              </div>
                             </div>
                           </div>
+                          <input
+                            type="number"
+                            min={0}
+                            max={held}
+                            value={picked}
+                            disabled={held === 0 || remainingSpCap === 0}
+                            onChange={(e) => setSpendValue(res.id, Number(e.target.value))}
+                            className="w-16 px-2 py-1 text-right font-num text-xs font-bold bg-[#171b27] border border-[#2f3649] text-white disabled:opacity-40"
+                          />
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex items-center justify-between gap-1">
+                          <button
+                            type="button"
+                            onClick={() => adjustSpend(res.id, -5)}
+                            disabled={picked <= 0}
+                            className="px-2 h-7 text-[11px] font-bold bg-[#1b202d] hover:bg-[#2a3144] text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            -5
+                          </button>
                           <button
                             type="button"
                             onClick={() => adjustSpend(res.id, -1)}
                             disabled={picked <= 0}
-                            className="w-7 h-7 text-xs font-bold bg-[#1b202d] hover:bg-[#2a3144] text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                            className="px-2 h-7 text-[11px] font-bold bg-[#1b202d] hover:bg-[#2a3144] text-slate-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                           >
                             -1
                           </button>
                           <button
                             type="button"
                             onClick={() => adjustSpend(res.id, 1)}
-                            disabled={!canAdd}
-                            className="w-7 h-7 text-xs font-bold bg-[#1b202d] hover:bg-[#2a3144] text-amber-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                            disabled={picked >= held || remainingSpCap === 0}
+                            className="px-2 h-7 text-[11px] font-bold bg-[#1b202d] hover:bg-[#2a3144] text-amber-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
                           >
                             +1
                           </button>
                           <button
                             type="button"
-                            onClick={() => adjustSpend(res.id, maxAddable)}
-                            disabled={maxAddable <= 0}
+                            onClick={() => adjustSpend(res.id, 5)}
+                            disabled={picked >= held || remainingSpCap === 0}
+                            className="px-2 h-7 text-[11px] font-bold bg-[#1b202d] hover:bg-[#2a3144] text-amber-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
+                          >
+                            +5
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setSpendValue(res.id, held)}
+                            disabled={held === 0 || picked === held || remainingSpCap === 0}
                             className="px-2 h-7 text-[11px] font-bold bg-purple-900/60 hover:bg-purple-800/80 text-purple-200 disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer"
-                            title="残り枠または所持上限までまとめて追加"
                           >
                             最大
                           </button>
@@ -3954,21 +3941,33 @@ export const TownView: React.FC<TownViewProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-[#2b3040]">
-                <div className="text-xs font-num text-slate-300">
-                  {isPureSelfTrade ? (
-                    <span className="text-red-400">
-                      ※ 受け取り対象（{targetMeta.shortName}）のみを5個消費する交換はできません
+                <div className="text-xs font-num text-slate-300 space-y-0.5">
+                  {remainingSpCap === 0 ? (
+                    <span className="text-red-400 font-bold">
+                      ※ 交換上限の {MAX_ABYSS_EXCHANGE_SP} SP に到達したため、これ以上SPへ交換できません
                     </span>
-                  ) : totalSelected === ABYSS_EXCHANGE_COST ? (
-                    <span className="text-emerald-300">
-                      {ABYSS_EXCHANGE_RESOURCES.filter((r) => clampedSpend[r.id] > 0)
-                        .map((r) => `${r.shortName}×${clampedSpend[r.id]}`)
-                        .join(' + ')}{' '}
-                      → <strong className={targetMeta.textColorClass}>{targetMeta.name} +1</strong>
-                    </span>
+                  ) : exchangePlan.spGained >= 1 ? (
+                    <>
+                      <div className="text-emerald-300 font-bold">
+                        一括変換: {exchangePlan.consumedTotal}個消費（
+                        {ABYSS_EXCHANGE_RESOURCES.filter((r) => exchangePlan.consumed[r.id] > 0)
+                          .map((r) => `${r.shortName}×${exchangePlan.consumed[r.id]}`)
+                          .join(' + ')}
+                        ）→ <span className="text-amber-300">+{exchangePlan.spGained} SP 獲得</span>
+                      </div>
+                      {exchangePlan.remainderTotal > 0 && (
+                        <div className="text-[11px] text-sky-300">
+                          余り {exchangePlan.remainderTotal}個は消費せず返却（
+                          {ABYSS_EXCHANGE_RESOURCES.filter((r) => exchangePlan.returned[r.id] > 0)
+                            .map((r) => `${r.shortName}×${exchangePlan.returned[r.id]}`)
+                            .join(' + ')}
+                          ）
+                        </div>
+                      )}
+                    </>
                   ) : (
                     <span>
-                      残り <strong className="text-amber-300">{remainingToPick}個</strong> を選んでください（全{ABYSS_EXCHANGE_COST}個）
+                      合計 <strong className="text-amber-300">{ABYSS_EXCHANGE_COST}個以上</strong> 選択すると5の倍数分を一括変換できます（現在 {exchangePlan.totalSelected}個）
                     </span>
                   )}
                 </div>
@@ -3977,16 +3976,16 @@ export const TownView: React.FC<TownViewProps> = ({
                   type="button"
                   disabled={!canExecuteExchange}
                   onClick={() => {
-                    onExchangeAbyssResources(clampedSpend, exchangeTarget);
+                    onExchangeAbyssResources(clampedSpend);
                     resetExchangeSpend();
                   }}
                   className="px-4 py-2 text-xs font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:bg-[#262b38] disabled:text-slate-500 disabled:cursor-not-allowed transition-colors cursor-pointer whitespace-nowrap"
                 >
-                  {canExecuteExchange
-                    ? `5個消費して ${targetMeta.shortName} +1 に交換`
-                    : totalHeldPool < ABYSS_EXCHANGE_COST
-                      ? '交換資源が合計5個未満'
-                      : `あと${remainingToPick}個選択してください`}
+                  {remainingSpCap === 0
+                    ? `上限 ${MAX_ABYSS_EXCHANGE_SP} SP 到達`
+                    : canExecuteExchange
+                      ? `${exchangePlan.consumedTotal}個を一括変換（+${exchangePlan.spGained} SP）`
+                      : `${ABYSS_EXCHANGE_COST}個以上選択してください`}
                 </button>
               </div>
             </div>
@@ -4603,9 +4602,9 @@ export const TownView: React.FC<TownViewProps> = ({
                     無限深淵チャレンジ（第{ENDLESS_BENCHMARK_LOOP}周目基準 · 固定倍率 {endlessStatMult}x · 最高記録: {save.bestEndlessFloor ?? 0}F）
                   </div>
                   <div className="text-[11px] text-slate-300 leading-relaxed">
-                    現在の周回数や仮潜入に影響されない固定難易度のエンドコンテンツです。階層が深くなるほど敵が強化され、戦利品も上位RARE〜最上位EPICが出現。5階ごとのボス撃破で踏破の証を獲得でき、15F以降のボスでは0.8%の超低確率で最強装備4種のいずれかが、さらに全ての敵から希少確率で{trueEndgameVisible ? '深淵・鍛冶パーツ3種' : '希少な深淵素材3種'}（深淵の欠片・虚無の歯車・混沌の星晶）がドロップします（敗北・撤退でも持ち帰り可能）。{' '}
+                    現在の周回数や仮潜入に影響されない固定難易度のエンドコンテンツです。階層が深くなるほど敵が強化され、戦利品も上位RARE〜最上位EPICが出現。5階ごとのボス撃破で踏破の証を獲得でき、15F以降のボスでは0.8%の超低確率で最強装備4種のいずれかが、さらに全ての敵から0.02%の超絶低確率で{trueEndgameVisible ? '深淵・鍛冶パーツ3種' : '希少な深淵素材3種'}（深淵の欠片・虚無の歯車・混沌の星晶）がドロップします（敗北・撤退でも持ち帰り可能）。{' '}
                     <span className="text-purple-300 font-bold">
-                      10F到達で永続強化タブ「深淵強化＆深淵錬成交換」が開放！
+                      10F到達で永続強化タブ「深淵強化＆SP錬成交換」が開放！
                     </span>
                     {trueEndgameVisible && (
                       <span className="text-amber-300 font-bold">

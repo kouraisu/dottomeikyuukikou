@@ -12,6 +12,7 @@ import {
   INITIAL_TOTAL_METER_CAP,
   INITIAL_TYPE_METER_CAPS,
   ITEMS,
+  MAX_ABYSS_EXCHANGE_SP,
   MAX_ABYSS_UPGRADE_LEVEL,
   MAX_ITEM_REFINE,
   MAX_POUCH_SLOTS,
@@ -357,6 +358,12 @@ export function sanitizeSaveState(parsed: Partial<SaveState>): SaveState {
     itemRefineLevels,
     itemEngravings,
     abyssUpgrades,
+    abyssExchangedSp:
+      typeof parsed.abyssExchangedSp === 'number' &&
+      Number.isFinite(parsed.abyssExchangedSp) &&
+      parsed.abyssExchangedSp >= 0
+        ? Math.min(MAX_ABYSS_EXCHANGE_SP, Math.floor(parsed.abyssExchangedSp))
+        : 0,
     seenAnnouncements,
     lifetimeStats: (() => {
       const raw = (parsed.lifetimeStats ?? {}) as Partial<LifetimeStats>;

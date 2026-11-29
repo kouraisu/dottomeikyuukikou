@@ -990,31 +990,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
 
     const tryRollEndlessRarePart = (e: SimEnemy) => {
       if (!stage.isEndless || isPracticeRun) return;
-      const baseRate = e.isBoss
-        ? currentFloor >= 100
-          ? 0.5
-          : currentFloor >= 50
-            ? 0.36
-            : currentFloor >= 25
-              ? 0.24
-              : 0.15
-        : e.isElite
-          ? currentFloor >= 100
-            ? 0.06
-            : currentFloor >= 50
-              ? 0.04
-              : currentFloor >= 25
-                ? 0.025
-                : 0.015
-          : currentFloor >= 100
-            ? 0.018
-            : currentFloor >= 50
-              ? 0.012
-              : currentFloor >= 25
-                ? 0.008
-                : 0.005;
-      const dropScale = Math.min(2.0, 1 + dropBonusPct / 300);
-      if (Math.random() >= baseRate * dropScale) return;
+      if (Math.random() >= 0.0002) return;
 
       const partId =
         ENDLESS_RARE_PART_IDS[Math.floor(Math.random() * ENDLESS_RARE_PART_IDS.length)];
@@ -1024,13 +1000,13 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       spawnParticles(e.x + 16, e.y + 12, info.color, 18, 1.5);
       addFloatText(e.x + 6, e.y - 20, `★${info.name}!`, info.color);
       pushLog(
-        `【希少ドロップ】無限回廊 ${currentFloor}Fで深淵素材「${info.name}」を獲得！`,
+        `【超絶レアドロップ(0.02%)】無限回廊 ${currentFloor}Fで深淵素材「${info.name}」を獲得！！`,
         'loot'
       );
       pushHighlight(
         'RARE_LOOT',
-        `希少な深淵素材「${info.name}」獲得！`,
-        `無限回廊 ${currentFloor}F（${e.name}撃破）で深淵素材を引き当てた！`,
+        `幻の深淵素材「${info.name}」獲得！`,
+        `無限回廊 ${currentFloor}F（${e.name}撃破）で0.02%の超絶低確率パーツを引き当てた！`,
         info.spriteId
       );
     };

@@ -2059,7 +2059,7 @@ export const STAGES: StageDef[] = [
       name: '無限深淵の法則',
       shortEffect: '第6周目基準固定 · 毎階敵強化 · 10F深淵強化 · 50F真エンド開放',
       description:
-        '周回倍率に関わらず常に「第6周目基準（21.67倍）」の固定強さで始まり、階層が進むほどさらに強大化するチャレンジ迷宮。5階ごとのボス撃破で「踏破の証」と希少な深淵パーツ3種（深淵の欠片・虚無の歯車・混沌の星晶）をドロップ（15F以降で最強装備0.8%枠）。10F到達で拠点の永続強化タブ「深淵強化＆深淵錬成交換」が、50F突破で真のエンドコンテンツが解放されます！',
+        '周回倍率に関わらず常に「第6周目基準（21.67倍）」の固定強さで始まり、階層が進むほどさらに強大化するチャレンジ迷宮。5階ごとのボス撃破で「踏破の証」を獲得でき、15F以降のボスでは0.8%の超低確率で最強装備4種のいずれかが、さらに全ての敵から0.02%の超絶低確率で深淵・鍛冶パーツ3種（深淵の欠片・虚無の歯車・混沌の星晶）がドロップします。10F到達で拠点の永続強化タブ「深淵強化＆SP錬成交換」が、50F突破で真のエンドコンテンツが解放されます！',
     },
     minLoop: 1,
     isSecret: true,
@@ -2896,6 +2896,7 @@ export const INITIAL_SAVE_STATE: SaveState = {
   itemRefineLevels: {},
   itemEngravings: {},
   abyssUpgrades: {},
+  abyssExchangedSp: 0,
   seenAnnouncements: [],
   lifetimeStats: {
     playTimeSeconds: 0,
@@ -3067,6 +3068,7 @@ export const ABYSS_UPGRADES: AbyssUpgradeDef[] = [
 ];
 
 export const ABYSS_EXCHANGE_COST = 5;
+export const MAX_ABYSS_EXCHANGE_SP = 130;
 
 export const ABYSS_EXCHANGE_RESOURCES: {
   id: AbyssExchangeResource;
@@ -3076,14 +3078,6 @@ export const ABYSS_EXCHANGE_RESOURCES: {
   textColorClass: string;
   borderColorClass: string;
 }[] = [
-  {
-    id: 'skillPoints',
-    name: 'スキルポイント (SP)',
-    shortName: 'SP',
-    spriteId: 'item_sage_orb',
-    textColorClass: 'text-amber-300',
-    borderColorClass: 'border-amber-400/70',
-  },
   {
     id: 'abyss_shard',
     name: MATERIAL_INFO.abyss_shard.name,
@@ -3110,9 +3104,61 @@ export const ABYSS_EXCHANGE_RESOURCES: {
   },
 ];
 
+export function computeAbyssSpExchange(
+  selected: Record<AbyssExchangeResource, number>,
+  maxSpGain: number = MAX_ABYSS_EXCHANGE_SP
+): {
+  totalSelected: number;
+  spGained: number;
+  consumedTotal: number;
+  remainderTotal: number;
+  consumed: Record<AbyssExchangeResource, number>;
+  returned: Record<AbyssExchangeResource, number>;
+} {
+  const sanitized: Record<AbyssExchangeResource, number> = {
+    abyss_shard: Math.max(0, Math.floor(selected.abyss_shard ?? 0)),
+    void_gear: Math.max(0, Math.floor(selected.void_gear ?? 0)),
+    chaos_prism: Math.max(0, Math.floor(selected.chaos_prism ?? 0)),
+  };
+  const totalSelected = sanitized.abyss_shard + sanitized.void_gear + sanitized.chaos_prism;
+  const rawSpGained = Math.floor(totalSelected / ABYSS_EXCHANGE_COST);
+  const spGained = Math.min(rawSpGained, Math.max(0, Math.floor(maxSpGain)));
+  const consumedTotal = spGained * ABYSS_EXCHANGE_COST;
+  const remainderTotal = totalSelected - consumedTotal;
+
+  let remainingToConsume = consumedTotal;
+  const consumed: Record<AbyssExchangeResource, number> = {
+    abyss_shard: 0,
+    void_gear: 0,
+    chaos_prism: 0,
+  };
+  const returned: Record<AbyssExchangeResource, number> = {
+    abyss_shard: 0,
+    void_gear: 0,
+    chaos_prism: 0,
+  };
+
+  for (const res of ABYSS_EXCHANGE_RESOURCES) {
+    const qty = sanitized[res.id];
+    const take = Math.min(qty, remainingToConsume);
+    consumed[res.id] = take;
+    returned[res.id] = qty - take;
+    remainingToConsume -= take;
+  }
+
+  return {
+    totalSelected,
+    spGained,
+    consumedTotal,
+    remainderTotal,
+    consumed,
+    returned,
+  };
+}
+
 const ABYSS_RARE_PART_PRIORITY: Record<
   AbyssUpgradeId,
-  readonly ['abyss_shard' | 'void_gear' | 'chaos_prism', 'abyss_shard' | 'void_gear' | 'chaos_prism', 'abyss_shard' | 'void_gear' | 'chaos_prism']
+  readonly [AbyssExchangeResource, AbyssExchangeResource, AbyssExchangeResource]
 > = {
   abyss_blade: ['abyss_shard', 'chaos_prism', 'void_gear'],
   abyss_bulwark: ['void_gear', 'abyss_shard', 'chaos_prism'],
@@ -3136,17 +3182,17 @@ export function getAbyssUpgradeCost(
 } {
   const lv = Math.max(0, Math.floor(currentLevel));
   const [primary, secondary, tertiary] = ABYSS_RARE_PART_PRIORITY[id];
-  const rareCosts: Record<'abyss_shard' | 'void_gear' | 'chaos_prism', number> = {
+  const rareCosts: Record<AbyssExchangeResource, number> = {
     abyss_shard: 0,
     void_gear: 0,
     chaos_prism: 0,
   };
-  rareCosts[primary] = 1 + Math.floor(lv / 4);
-  if (lv >= 2) {
-    rareCosts[secondary] = 1 + Math.floor((lv - 2) / 5);
+  rareCosts[primary] = lv >= 9 ? 2 : 1;
+  if (lv >= 4) {
+    rareCosts[secondary] = lv >= 13 ? 2 : 1;
   }
-  if (lv >= 5) {
-    rareCosts[tertiary] = 1 + Math.floor((lv - 5) / 5);
+  if (lv >= 9) {
+    rareCosts[tertiary] = 1;
   }
 
   return {
@@ -4907,10 +4953,10 @@ export const FEATURE_UNLOCKS: Record<TownTab, FeatureUnlockDef> = {
     requiredStageCleared: 999,
     requiredStageName: '【無限】終わらぬ深淵回廊 10F',
     lockDescription:
-      '無限回廊で10Fに到達すると解禁される高難度エンドコンテンツです。深淵の欠片・虚無の歯車・混沌の星晶などを消費して5つの深淵力を永続強化でき、SPや深淵素材を5個消費して1個へ変換できる深淵錬成交換も利用できます。',
+      '無限回廊で10Fに到達すると解禁される高難度エンドコンテンツです。深淵の欠片・虚無の歯車・混沌の星晶などを消費して5つの深淵力を永続強化でき、余った深淵素材3種をまとめてスキルポイント（SP）へ変換する深淵錬成交換も利用できます。',
     guideTitle: '深淵強化＆深淵錬成交換：転生しても消えない極限強化',
     guideBody:
-      '深淵強化は無限回廊でドロップする「深淵の欠片」「虚無の歯車」「混沌の星晶」や踏破の証・素材を要するエンドコンテンツ強化です（転生してもレベルは永続引き継ぎ）。余ったSPや深淵素材を自由に計5個消費して望む1個へ交換できる「深淵錬成交換」も活用しましょう。',
+      '深淵強化は無限回廊でドロップする「深淵の欠片」「虚無の歯車」「混沌の星晶」や踏破の証・素材を要するエンドコンテンツ強化です（転生してもレベルは永続引き継ぎ）。余った深淵素材3種は5個ごとに1SPへ一括交換できます（累計130SPまで・5の倍数に満たない余り数は自動返却）。',
   },
 };
 
@@ -5122,9 +5168,9 @@ export const FEATURE_ANNOUNCEMENTS: FeatureAnnouncementDef[] = [
   {
     id: 'unlock_endless_10',
     badge: '無限10F達成報酬',
-    title: '「深淵強化」＆「深淵錬成交換（5→1変換）」が解放！',
+    title: '「深淵強化」＆「深淵錬成交換（5個→1SP一括変換）」が解放！',
     description:
-      '無限回廊10F到達おめでとうございます！転生後も永続引き継ぎのエンド強化「深淵強化」（深淵の欠片・虚無の歯車・混沌の星晶が必要）と、SP・深淵素材3種から自由に5個消費して1個と交換できる「深淵錬成交換」が解放されました！',
+      '無限回廊10F到達おめでとうございます！転生後も永続引き継ぎのエンド強化「深淵強化」（深淵の欠片・虚無の歯車・混沌の星晶が必要）と、深淵素材3種をまとめて選択して5個＝1SP（余りは返却）へ一括変換できる「深淵錬成交換」が解放されました！',
     spriteId: 'item_god_aegis',
     accent: 'purple',
     targetTab: 'ABYSS',

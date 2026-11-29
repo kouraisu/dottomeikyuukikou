@@ -19,8 +19,6 @@ import { SummaryView } from './components/SummaryView';
 import { TitleView } from './components/TitleView';
 import { TownView } from './components/TownView';
 import {
-  ABYSS_EXCHANGE_COST,
-  ABYSS_EXCHANGE_RESOURCES,
   ABYSS_UPGRADES,
   ACHIEVEMENTS,
   ALL_ACHIEVEMENT_IDS,
@@ -31,6 +29,7 @@ import {
   buildAutoEquipPouch,
   canReincarnate,
   clampSpeedToUnlocked,
+  computeAbyssSpExchange,
   CONVENIENCE_UPGRADE_IDS,
   createDefaultPresets,
   CREST_EXCHANGE_OPTIONS,
@@ -81,6 +80,7 @@ import {
   isTranscendentUnlocked,
   isTrueEndgameUnlocked,
   ITEMS,
+  MAX_ABYSS_EXCHANGE_SP,
   MAX_ABYSS_UPGRADE_LEVEL,
   MAX_ITEM_REFINE,
   MAX_POUCH_SLOTS,
@@ -719,6 +719,7 @@ export default function App() {
         itemRefineLevels: {},
         itemEngravings: {},
         abyssUpgrades: { ...(prev.abyssUpgrades ?? {}) },
+        abyssExchangedSp: prev.abyssExchangedSp ?? 0,
         seenAnnouncements: [...(prev.seenAnnouncements ?? [])],
         customAlly: prev.customAlly
           ? {
@@ -1887,53 +1888,48 @@ export default function App() {
   );
 
   const handleExchangeAbyssResources = useCallback(
-    (spend: Record<AbyssExchangeResource, number>, target: AbyssExchangeResource) => {
-      const targetMeta = ABYSS_EXCHANGE_RESOURCES.find((r) => r.id === target);
-      if (!targetMeta) return;
+    (spend: Record<AbyssExchangeResource, number>) => {
       setSave((prev) => {
         if (!isAbyssTabUnlocked(prev)) return prev;
-        let total = 0;
-        for (const res of ABYSS_EXCHANGE_RESOURCES) {
-          const amt = spend[res.id] ?? 0;
-          if (!Number.isInteger(amt) || amt < 0) return prev;
-          total += amt;
-        }
-        if (total !== ABYSS_EXCHANGE_COST) return prev;
-        if ((spend[target] ?? 0) >= ABYSS_EXCHANGE_COST) return prev;
-
-        if (
-          prev.skillPoints < (spend.skillPoints ?? 0) ||
-          (prev.materials.abyss_shard ?? 0) < (spend.abyss_shard ?? 0) ||
-          (prev.materials.void_gear ?? 0) < (spend.void_gear ?? 0) ||
-          (prev.materials.chaos_prism ?? 0) < (spend.chaos_prism ?? 0)
-        ) {
+        const alreadyExchanged = Math.max(0, Math.floor(prev.abyssExchangedSp ?? 0));
+        const remainingSpCap = Math.max(0, MAX_ABYSS_EXCHANGE_SP - alreadyExchanged);
+        if (remainingSpCap <= 0) {
+          showNotice(`深淵錬成交換の累計上限（${MAX_ABYSS_EXCHANGE_SP} SP）に到達しています`);
           return prev;
         }
-
-        const nextSp =
-          prev.skillPoints - (spend.skillPoints ?? 0) + (target === 'skillPoints' ? 1 : 0);
-        const nextMaterials = {
-          ...prev.materials,
-          abyss_shard:
-            (prev.materials.abyss_shard ?? 0) -
-            (spend.abyss_shard ?? 0) +
-            (target === 'abyss_shard' ? 1 : 0),
-          void_gear:
-            (prev.materials.void_gear ?? 0) -
-            (spend.void_gear ?? 0) +
-            (target === 'void_gear' ? 1 : 0),
-          chaos_prism:
-            (prev.materials.chaos_prism ?? 0) -
-            (spend.chaos_prism ?? 0) +
-            (target === 'chaos_prism' ? 1 : 0),
+        const clamped: Record<AbyssExchangeResource, number> = {
+          abyss_shard: Math.min(
+            prev.materials.abyss_shard ?? 0,
+            Math.max(0, Math.floor(spend.abyss_shard ?? 0))
+          ),
+          void_gear: Math.min(
+            prev.materials.void_gear ?? 0,
+            Math.max(0, Math.floor(spend.void_gear ?? 0))
+          ),
+          chaos_prism: Math.min(
+            prev.materials.chaos_prism ?? 0,
+            Math.max(0, Math.floor(spend.chaos_prism ?? 0))
+          ),
         };
+        const plan = computeAbyssSpExchange(clamped, remainingSpCap);
+        if (plan.spGained <= 0) return prev;
 
         sound.heal();
-        showNotice(`深淵錬成交換：${ABYSS_EXCHANGE_COST}個消費して「${targetMeta.name} +1」を獲得！`);
+        const remainderMsg =
+          plan.remainderTotal > 0 ? `（端数 ${plan.remainderTotal}個は返却）` : '';
+        showNotice(
+          `深淵錬成交換：深淵素材 ${plan.consumedTotal}個を一括変換し +${plan.spGained} SP を獲得！${remainderMsg}`
+        );
         return {
           ...prev,
-          skillPoints: nextSp,
-          materials: nextMaterials,
+          skillPoints: prev.skillPoints + plan.spGained,
+          abyssExchangedSp: alreadyExchanged + plan.spGained,
+          materials: {
+            ...prev.materials,
+            abyss_shard: (prev.materials.abyss_shard ?? 0) - plan.consumed.abyss_shard,
+            void_gear: (prev.materials.void_gear ?? 0) - plan.consumed.void_gear,
+            chaos_prism: (prev.materials.chaos_prism ?? 0) - plan.consumed.chaos_prism,
+          },
         };
       });
     },
