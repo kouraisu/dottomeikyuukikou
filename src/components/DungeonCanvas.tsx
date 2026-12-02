@@ -2,6 +2,7 @@ import React, { useEffect, useRef } from 'react';
 import {
   BLESSINGS,
   BOSS_RUSH_BOSS_ORDER,
+  computeSpeedCombatBonuses,
   CUSTOM_ALLY_ID,
   DUNGEON_EVENTS,
   ENDLESS_BENCHMARK_LOOP,
@@ -67,6 +68,9 @@ export interface ExpeditionHudSnapshot {
     maxHp: number;
     isHero: boolean;
     positionLabel: string;
+    attackIntervalMs?: number;
+    evasionPct?: number;
+    followUpChancePct?: number;
   }[];
   carriedSlots: CarriedSlotStatus[];
   bossInfo: { name: string; hp: number; maxHp: number; isMidBoss?: boolean } | null;
@@ -110,6 +114,8 @@ interface SimUnit {
   lifesteal: number;
   thorns: number;
   dmgReductionPct: number;
+  evasionPct: number;
+  followUpChancePct: number;
   atkIntervalMs?: number;
   attackIntervalMs: number;
   attackTimer: number;
@@ -493,6 +499,8 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
         abyssBonus.dmgReductionPct
     );
 
+    const heroSpeedStats = computeSpeedCombatBonuses(1150, heroSpdPct);
+
     const heroUnit: SimUnit = {
       id: 'hero',
       name: '勇者',
@@ -508,7 +516,9 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
       lifesteal: heroLifesteal,
       thorns: heroThorns,
       dmgReductionPct: totalDmgReduction,
-      attackIntervalMs: Math.max(400, Math.round(1150 / (1 + heroSpdPct / 100))),
+      evasionPct: heroSpeedStats.evasionPct,
+      followUpChancePct: heroSpeedStats.followUpChancePct,
+      attackIntervalMs: heroSpeedStats.attackIntervalMs,
       attackTimer: 350,
       castCount: 0,
       x: 118,
@@ -556,6 +566,8 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           heroDef * heroShareRate
       );
 
+      const allySpeedStats = computeSpeedCombatBonuses(def.attackIntervalMs, spdBonus);
+
       unitMap[allyId] = {
         id: def.id,
         name: def.name,
@@ -578,7 +590,9 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           abyssBonus.dmgReductionPct > 0 ? 70 : 60,
           baseReduction + totalDmgReduction + skillBonus.allyDmgReductionPct
         ),
-        attackIntervalMs: Math.max(400, Math.round(def.attackIntervalMs / (1 + spdBonus / 100))),
+        evasionPct: allySpeedStats.evasionPct,
+        followUpChancePct: allySpeedStats.followUpChancePct,
+        attackIntervalMs: allySpeedStats.attackIntervalMs,
         attackTimer: 400 + Math.random() * 300,
         castCount: 0,
         x: 0,
@@ -2529,6 +2543,9 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
           maxHp: u.maxHp,
           isHero: u.isHero,
           positionLabel: party.length === 2 && i === 1 ? '後衛' : posLabels[i] ?? '後衛',
+          attackIntervalMs: u.attackIntervalMs,
+          evasionPct: u.evasionPct,
+          followUpChancePct: u.followUpChancePct,
         })),
         carriedSlots: carriedSlots.map((s) => ({ ...s })),
         bossInfo: boss
@@ -2751,7 +2768,7 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
                 if (u.attackTimer > 0) return;
                 const chronoSpdMult =
                   gimmickId === 'CHRONO_DISTORTION' ? 1 + gimmickStackCount * 0.05 : 1;
-                u.attackTimer = Math.max(360, Math.round(u.attackIntervalMs / chronoSpdMult));
+                u.attackTimer = Math.max(260, Math.round(u.attackIntervalMs / chronoSpdMult));
                 u.castCount += 1;
 
                 // Party Unison Gauge charge & burst (requires >= 1 active ally)
@@ -2969,6 +2986,73 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
                 if (target.hp <= 0) {
                   handleEnemyDefeated(target, u.id);
                 }
+
+                if (u.followUpChancePct > 0 && Math.random() * 100 < u.followUpChancePct) {
+                  const followTarget = target.alive
+                    ? target
+                    : livingEnemies.find((en) => en.alive);
+                  if (followTarget) {
+                    const followCrit = Math.random() * 100 < u.crit;
+                    const followCritMult = followCrit
+                      ? 1.65 +
+                        (u.isHero
+                          ? (skillBonus.critDmgPct +
+                              achBonus.critDmgPct +
+                              synBonus.critDmgPct +
+                              engBonus.critDmgPct +
+                              abyssBonus.critDmgPct) /
+                            100
+                          : (achBonus.critDmgPct + synBonus.critDmgPct) / 100) +
+                        (gimmickId === 'BLUE_FLAME' ? 0.35 : 0)
+                      : 1;
+                    const followRaw =
+                      u.atk * buffMult * followCritMult * 0.72 * (isAllyOverdrive ? 1.3 : 1);
+                    const followDmg = Math.max(
+                      2,
+                      Math.round(followRaw - followTarget.def * 0.42)
+                    );
+                    if (followDmg > maxHitDamage) maxHitDamage = followDmg;
+                    applyDamageToEnemy(u.id, followTarget, followDmg);
+                    followTarget.hitFlash = 140;
+                    u.lungeX = u.role === 'RANGER' || u.role === 'MAGE' ? 8 : 18;
+                    sound.hit(followCrit);
+                    addFloatText(u.x + 16, u.y - 36, '追撃', '#2dd4bf');
+                    addFloatText(
+                      followTarget.x + 12,
+                      followTarget.y - 18,
+                      followCrit ? `${followDmg}!` : `${followDmg}`,
+                      followCrit ? '#facc15' : '#67e8f9'
+                    );
+                    if (u.role === 'RANGER' || u.role === 'MAGE' || u.role === 'HEALER') {
+                      projectiles.push({
+                        x: u.x + 20,
+                        y: u.y + 10,
+                        tx: followTarget.x + 14,
+                        ty: followTarget.y + 14,
+                        progress: 0,
+                        speed: 0.008,
+                        color: '#2dd4bf',
+                        size: 3,
+                        kind: 'ARROW',
+                      });
+                    } else {
+                      spawnParticles(
+                        followTarget.x + 12,
+                        followTarget.y + 12,
+                        '#2dd4bf',
+                        5,
+                        1.1
+                      );
+                    }
+                    if (u.lifesteal > 0) {
+                      const absorb = Math.max(1, Math.round((followDmg * u.lifesteal) / 100));
+                      healUnit(u, absorb, u.id);
+                    }
+                    if (followTarget.hp <= 0) {
+                      handleEnemyDefeated(followTarget, u.id);
+                    }
+                  }
+                }
               });
 
               encounter.enemies
@@ -2993,6 +3077,12 @@ export const DungeonCanvas: React.FC<DungeonCanvasProps> = ({
                   }
 
                   e.lungeX = -14;
+                  if (target.evasionPct > 0 && Math.random() * 100 < target.evasionPct) {
+                    target.lungeX = -6;
+                    addFloatText(target.x + 16, target.y - 36, '回避!', '#38bdf8');
+                    spawnParticles(target.x + 14, target.y + 12, '#38bdf8', 5, 0.9);
+                    return;
+                  }
                   const defFactor = gimmickId === 'OMEGA_FIELD' ? 0.52 : 0.65;
                   const effDef = target.def + runDefBuffFlat + bossDefBuffFlat;
                   const bossHeavyMult =

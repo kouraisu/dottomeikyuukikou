@@ -14,6 +14,7 @@ import {
   BLESSINGS,
   canReincarnate,
   computeAbyssSpExchange,
+  computeHeroSpeedSummary,
   computePartyPower,
   createDefaultPresets,
   CREST_EXCHANGE_OPTIONS,
@@ -284,6 +285,7 @@ export const TownView: React.FC<TownViewProps> = ({
     !(save.seenGuides ?? []).includes(activeTab);
 
   const partyPower = useMemo(() => computePartyPower(save), [save]);
+  const heroSpeedStats = useMemo(() => computeHeroSpeedSummary(save), [save]);
   const compStats = useMemo(() => getCompendiumStats(save), [save]);
   const compBonus = useMemo(() => getCompendiumBonuses(save), [save]);
   const achBonus = useMemo(() => getAchievementBonuses(save), [save]);
@@ -1710,6 +1712,9 @@ export const TownView: React.FC<TownViewProps> = ({
                         .filter(Boolean)
                         .join(' · ')}
                 </span>
+                <div className="w-full pt-1.5 border-t border-[#232836] text-[11px] text-cyan-300/90 font-num">
+                  速度仕様: 攻撃間隔下限 0.30秒 · 速度+10%ごとに回避+0.6%（最大20%） · 0.30秒上限超過+10%ごとに追撃率+4%（最大50%）
+                </div>
               </div>
 
               {/* Repeatable SP Mastery Sink */}
@@ -4138,6 +4143,12 @@ export const TownView: React.FC<TownViewProps> = ({
                 </div>
                 <div className="font-num text-xs text-amber-300">
                   総合戦力 {partyPower} · 残SP {save.skillPoints}
+                </div>
+                <div className="font-num text-[10px] text-cyan-300/90">
+                  攻撃間隔 {(heroSpeedStats.attackIntervalMs / 1000).toFixed(2)}s · 回避 {heroSpeedStats.evasionPct}%
+                  {heroSpeedStats.followUpChancePct > 0
+                    ? ` · 追撃 ${heroSpeedStats.followUpChancePct}%`
+                    : ''}
                 </div>
                 {unlocks.heroTrain && (
                   <div className="font-num text-[10px] text-slate-400">

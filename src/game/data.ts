@@ -4728,6 +4728,85 @@ export function getAllyGearCost(currentRank: number): {
   };
 }
 
+export const MIN_ATTACK_INTERVAL_MS = 300;
+export const MAX_SPEED_EVASION_PCT = 20;
+export const SPEED_EVASION_PER_PCT = 0.06;
+export const MAX_FOLLOW_UP_CHANCE_PCT = 50;
+export const OVERFLOW_FOLLOW_UP_PER_PCT = 0.4;
+
+export function computeSpeedCombatBonuses(
+  baseIntervalMs: number,
+  spdPct: number
+): {
+  attackIntervalMs: number;
+  evasionPct: number;
+  overflowSpdPct: number;
+  followUpChancePct: number;
+  capSpdPct: number;
+} {
+  const safeSpd = Math.max(0, spdPct);
+  const capSpdPct = Math.max(0, (baseIntervalMs / MIN_ATTACK_INTERVAL_MS - 1) * 100);
+  const attackIntervalMs = Math.max(
+    MIN_ATTACK_INTERVAL_MS,
+    Math.round(baseIntervalMs / (1 + safeSpd / 100))
+  );
+  const evasionPct = Math.min(
+    MAX_SPEED_EVASION_PCT,
+    Math.round(safeSpd * SPEED_EVASION_PER_PCT * 10) / 10
+  );
+  const overflowSpdPct = Math.max(0, Math.round((safeSpd - capSpdPct) * 10) / 10);
+  const followUpChancePct = Math.min(
+    MAX_FOLLOW_UP_CHANCE_PCT,
+    Math.round(overflowSpdPct * OVERFLOW_FOLLOW_UP_PER_PCT * 10) / 10
+  );
+  return {
+    attackIntervalMs,
+    evasionPct,
+    overflowSpdPct,
+    followUpChancePct,
+    capSpdPct: Math.round(capSpdPct),
+  };
+}
+
+export function computeHeroSpeedSummary(save: SaveState): {
+  totalSpdPct: number;
+  attackIntervalMs: number;
+  evasionPct: number;
+  overflowSpdPct: number;
+  followUpChancePct: number;
+} {
+  const skillBonus = getSkillTreeBonuses(save.unlockedSkills, save.spMasteryLevel);
+  const achBonus = getAchievementBonuses(save);
+  const synBonus = getSynergySummary(save);
+  const engBonus = getEngravingSummaryFromPouch(save.pouch, save.itemEngravings);
+  const abyssBonus = getAbyssUpgradeBonuses(save);
+
+  let totalSpdPct =
+    skillBonus.spdPct + achBonus.spdPct + synBonus.spdPct + engBonus.spdPct + abyssBonus.spdPct;
+
+  save.pouch.forEach((itemId) => {
+    if (!itemId) return;
+    const stats = getItemEffectiveStats(itemId, save.itemRefineLevels, save.itemEngravings);
+    if (stats?.spd) totalSpdPct += stats.spd;
+  });
+
+  save.activeBlessings.forEach((bId) => {
+    const lv = save.unlockedBlessings[bId] ?? 0;
+    const defB = BLESSINGS.find((b) => b.id === bId);
+    if (!defB || lv <= 0) return;
+    totalSpdPct += defB.getBonuses(lv).spdPct ?? 0;
+  });
+
+  const computed = computeSpeedCombatBonuses(1150, totalSpdPct);
+  return {
+    totalSpdPct: Math.round(totalSpdPct * 10) / 10,
+    attackIntervalMs: computed.attackIntervalMs,
+    evasionPct: computed.evasionPct,
+    overflowSpdPct: computed.overflowSpdPct,
+    followUpChancePct: computed.followUpChancePct,
+  };
+}
+
 export function computePartyPower(save: SaveState): number {
   let atk = 12 + (save.heroUpgradeLevel - 1) * 4;
   let def = 3 + (save.heroUpgradeLevel - 1) * 1.5;

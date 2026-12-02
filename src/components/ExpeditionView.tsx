@@ -487,6 +487,14 @@ export const ExpeditionView: React.FC<ExpeditionViewProps> = ({
                       <div className="font-num text-[11px] text-slate-300 mt-0.5">
                         HP {member.hp} / {member.maxHp}
                       </div>
+                      {member.attackIntervalMs !== undefined && (
+                        <div className="font-num text-[10px] text-cyan-300/90 mt-0.5 truncate">
+                          間隔{(member.attackIntervalMs / 1000).toFixed(2)}s · 回避{member.evasionPct ?? 0}%
+                          {(member.followUpChancePct ?? 0) > 0
+                            ? ` · 追撃${member.followUpChancePct}%`
+                            : ''}
+                        </div>
+                      )}
                     </div>
                   </div>
                 );
